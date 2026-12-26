@@ -176,7 +176,24 @@ fn geometry(h: isize) -> Option<Geometry> {
         if !ClientToScreen(hw, &mut client).as_bool() {
             return None;
         }
-        let caption_h = client.y - fy;
+        let mut caption_h = client.y - fy;
+        // Baris menu klasik (mis. Notepad) berada di atas client area: jangan ditutupi.
+        let mut menu = windows::Win32::UI::WindowsAndMessaging::MENUBARINFO {
+            cbSize: std::mem::size_of::<windows::Win32::UI::WindowsAndMessaging::MENUBARINFO>() as u32,
+            ..Default::default()
+        };
+        if windows::Win32::UI::WindowsAndMessaging::GetMenuBarInfo(hw, windows::Win32::UI::WindowsAndMessaging::OBJID_MENU, 0, &mut menu).is_ok()
+            && menu.rcBar.top > fy
+            && menu.rcBar.top < client.y
+        {
+            caption_h = menu.rcBar.top - fy;
+        }
+        // Aplikasi UWP (mis. Settings) tidak melaporkan tinggi title bar: pakai 32 px standar.
+        let mut cls = [0u16; 64];
+        let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hw, &mut cls).max(0) as usize;
+        if String::from_utf16_lossy(&cls[..len]) == "ApplicationFrameWindow" {
+            caption_h = (32.0 * scale).round() as i32;
+        }
         if caption_h < caption * 3 / 4 || caption_h > caption * 3 {
             return None;
         }
