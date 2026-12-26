@@ -1,4 +1,4 @@
-#ifndef AppVersion
+﻿#ifndef AppVersion
   #define AppVersion "1.0.1"
 #endif
 #ifndef SourceDir
@@ -21,7 +21,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.22000
+MinVersion=10.0.19041
 LicenseFile=..\LICENSE.md
 OutputDir=..\dist
 OutputBaseFilename=ABRA-Setup-{#AppVersion}
