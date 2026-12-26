@@ -29,7 +29,7 @@ const T_WATCH: usize = 1;
 const T_SETTLE: usize = 2;
 const T_TILE: usize = 3;
 const TILE_HOVER_MS: u32 = 650;
-const CORNER: f32 = 8.0;
+const CORNER: f32 = 0.0;
 const TITLE_PX: f32 = 13.0;
 
 static LIGHTS_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -163,6 +163,7 @@ struct Geometry {
     caption_h: i32,
     buttons_left: i32,
     scale: f32,
+    compact: bool,
 }
 
 fn geometry(h: isize) -> Option<Geometry> {
@@ -191,11 +192,15 @@ fn geometry(h: isize) -> Option<Geometry> {
         // Aplikasi UWP (mis. Settings) tidak melaporkan tinggi title bar: pakai 32 px standar.
         let mut cls = [0u16; 64];
         let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hw, &mut cls).max(0) as usize;
-        if String::from_utf16_lossy(&cls[..len]) == "ApplicationFrameWindow" {
+        // Title bar buatan sendiri (Brave, Electron, UWP): cukup ganti tombol di kanan,
+        // supaya tab dan tombol kembali di kiri tidak tertutup.
+        let uwp = String::from_utf16_lossy(&cls[..len]) == "ApplicationFrameWindow";
+        let compact = uwp || caption_h < caption * 3 / 4 || caption_h > caption * 3;
+        if compact {
+            if GetWindowLongPtrW(hw, GWL_STYLE) as u32 & WS_MINIMIZEBOX.0 == 0 {
+                return None;
+            }
             caption_h = (32.0 * scale).round() as i32;
-        }
-        if caption_h < caption * 3 / 4 || caption_h > caption * 3 {
-            return None;
         }
         let mut win = RECT::default();
         GetWindowRect(hw, &mut win).ok()?;
@@ -205,7 +210,12 @@ fn geometry(h: isize) -> Option<Geometry> {
         } else {
             fx + fw - (138.0 * scale) as i32
         };
-        Some(Geometry { x: fx, y: fy, frame_w: fw, caption_h, buttons_left: buttons_left.min(fx + fw), scale })
+        let mut buttons_left = buttons_left.min(fx + fw);
+        let native = fx + fw - buttons_left;
+        if compact && (native < (90.0 * scale) as i32 || native > (200.0 * scale) as i32) {
+            buttons_left = fx + fw - (138.0 * scale) as i32;
+        }
+        Some(Geometry { x: fx, y: fy, frame_w: fw, caption_h, buttons_left, scale, compact })
     }
 }
 
@@ -247,6 +257,7 @@ impl Lights {
             return;
         }
         if h != self.target {
+            self.hide();
             self.down = None;
             self.bg_for = 0;
         }
@@ -272,20 +283,23 @@ impl Lights {
             return;
         };
         let (bw, bh) = lights::size(g.scale);
-        let w = g.buttons_left - g.x;
+        let left = if g.compact { g.buttons_left } else { g.x };
+        let w = g.x + g.frame_w - left;
         if w < bw as i32 * 2 {
             self.hide();
             return;
         }
         let cy = g.caption_h / 2;
         if resample || self.bg_for != h {
-            if let Some(c) = sample(g.buttons_left + (3.0 * g.scale) as i32, g.y + cy) {
+            if let Some(c) = sample(g.buttons_left - (6.0 * g.scale) as i32, g.y + cy) {
                 self.bg = c;
                 self.bg_for = h;
             }
         }
-        let buttons = (((lights::LEFT - lights::PAD) * g.scale).round() as i32, cy - bh as i32 / 2);
-        let bar = Bar { w, h: g.caption_h, frame_w: g.frame_w, bg: self.bg, title: title_of(h), scale: g.scale, buttons };
+        let bx = if g.compact { (w - bw as i32) / 2 } else { ((lights::LEFT - lights::PAD) * g.scale).round() as i32 };
+        let buttons = (bx, cy - bh as i32 / 2);
+        let title = if g.compact { String::new() } else { title_of(h) };
+        let bar = Bar { w, h: g.caption_h, frame_w: g.frame_w, bg: self.bg, title, scale: g.scale, buttons };
         self.bar = Some(bar);
         self.draw();
         unsafe {
@@ -293,7 +307,7 @@ impl Lights {
             let prev = GetWindow(hw, GW_HWNDPREV).unwrap_or_default();
             let above_target = !prev.0.is_null() && prev != self.hwnd && (GetWindowLongPtrW(prev, GWL_EXSTYLE) as u32) & WS_EX_TOPMOST.0 == 0;
             let after = if above_target { prev } else { HWND_TOP };
-            let _ = SetWindowPos(self.hwnd, Some(after), g.x, g.y, w, g.caption_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(self.hwnd, Some(after), left, g.y, w, g.caption_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         self.shown = true;
     }
