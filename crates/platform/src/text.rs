@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::{
     OUT_DEFAULT_PRECIS, TRANSPARENT, VARIABLE_PITCH,
 };
 
-pub const ICON_FACE: &str = "Segoe Fluent Icons";
+pub const ICON_FACE: &str = "Segoe MDL2 Assets";
 pub const BUNDLED_FACE: &str = "ABRA Inter";
 
 static PREFERRED: std::sync::OnceLock<&'static [&'static str]> = std::sync::OnceLock::new();
