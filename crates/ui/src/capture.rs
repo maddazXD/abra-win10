@@ -35,7 +35,8 @@ impl Capture {
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size)?;
         let session = pool.CreateCaptureSession(&item)?;
         let _ = session.SetIsCursorCaptureEnabled(false);
-        let _ = session.SetIsBorderRequired(false);
+        // Windows 10 tidak bisa mematikan garis kuning: batalkan sebelum tangkapan dimulai.
+        session.SetIsBorderRequired(false)?;
         session.StartCapture()?;
         let surface = gfx.new_surface(size.Width as u32, size.Height as u32)?;
         Ok(Capture { pool, session, device, size, surface, has_frame: false })
