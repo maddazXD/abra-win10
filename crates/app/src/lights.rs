@@ -59,6 +59,7 @@ struct Lights {
     drawn: Option<(Bar, Option<Button>)>,
     shown: bool,
     skipped: isize,
+    region: (i32, i32, i32),
     menu: Option<Menu>,
     tile_armed: bool,
 }
@@ -122,6 +123,7 @@ pub fn init(host: &Host) -> windows_core::Result<()> {
                 drawn: None,
                 shown: false,
                 skipped: 0,
+                region: (0, 0, 0),
                 menu: None,
                 tile_armed: false,
             })
@@ -283,7 +285,10 @@ impl Lights {
             return;
         };
         let (bw, bh) = lights::size(g.scale);
-        let left = if g.compact { g.buttons_left } else { g.x };
+        // Mode "selalu di kiri": satu jendela selebar penuh, dipotong jadi bagian kiri dan kanan.
+        let split = g.compact && prefs::get().lights_left;
+        let right_only = g.compact && !split;
+        let left = if right_only { g.buttons_left } else { g.x };
         let w = g.x + g.frame_w - left;
         if w < bw as i32 * 2 {
             self.hide();
@@ -296,12 +301,28 @@ impl Lights {
                 self.bg_for = h;
             }
         }
-        let bx = if g.compact { (w - bw as i32) / 2 } else { ((lights::LEFT - lights::PAD) * g.scale).round() as i32 };
+        let bx = if right_only { (w - bw as i32) / 2 } else { ((lights::LEFT - lights::PAD) * g.scale).round() as i32 };
         let buttons = (bx, cy - bh as i32 / 2);
         let title = if g.compact { String::new() } else { title_of(h) };
         let bar = Bar { w, h: g.caption_h, frame_w: g.frame_w, bg: self.bg, title, scale: g.scale, buttons };
         self.bar = Some(bar);
         self.draw();
+        let region = if split { (bx + bw as i32 + (8.0 * g.scale) as i32, g.buttons_left - g.x, w) } else { (0, 0, 0) };
+        if region != self.region {
+            self.region = region;
+            unsafe {
+                use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
+                if split {
+                    let shape = CreateRectRgn(0, 0, region.0, g.caption_h);
+                    let right = CreateRectRgn(region.1, 0, region.2, g.caption_h);
+                    CombineRgn(Some(shape), Some(shape), Some(right), RGN_OR);
+                    let _ = DeleteObject(right.into());
+                    SetWindowRgn(self.hwnd, Some(shape), true);
+                } else {
+                    SetWindowRgn(self.hwnd, None, true);
+                }
+            }
+        }
         unsafe {
             let hw = HWND(h as *mut _);
             let prev = GetWindow(hw, GW_HWNDPREV).unwrap_or_default();
