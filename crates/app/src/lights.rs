@@ -62,6 +62,7 @@ struct Lights {
     region: (i32, i32, i32),
     menu: Option<Menu>,
     tile_armed: bool,
+    seen: Option<((i32, i32, i32), std::time::Instant)>,
 }
 
 const T_SYNC: usize = 4;
@@ -122,6 +123,7 @@ fn create(comp: &Compositor, gfx: &Gfx, target: isize) -> windows_core::Result<L
         region: (0, 0, 0),
         menu: None,
         tile_armed: false,
+        seen: None,
     })
 }
 
@@ -371,6 +373,21 @@ impl Lights {
             return;
         }
         let cy = g.caption_h / 2;
+        // Tunggu jendela diam sebentar (animasi buka/geser) sebelum mengambil warna pertama.
+        if self.bg_for != h {
+            let now = (g.x, g.y, g.frame_w);
+            match self.seen {
+                Some((at, since)) if at == now => {
+                    if since.elapsed() < std::time::Duration::from_millis(400) {
+                        return;
+                    }
+                }
+                _ => {
+                    self.seen = Some((now, std::time::Instant::now()));
+                    return;
+                }
+            }
+        }
         if resample || self.bg_for != h {
             // Ambil warna hanya kalau titiknya benar-benar milik jendela ini (tidak tertutup).
             let (sx, sy) = (g.buttons_left - (6.0 * g.scale) as i32, g.y + cy);
