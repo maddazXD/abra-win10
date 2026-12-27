@@ -810,11 +810,25 @@ impl St {
                     let clip = comp.CreateGeometricClip()?;
                     clip.SetGeometry(&geo)?;
                     v.SetClip(&clip)?;
+                    // Tanpa tangkapan layar: ikon aplikasi besar di tengah kartu.
+                    if !shots.contains_key(app) {
+                        let isz = bh * 0.6;
+                        if let Some(b) = icons::load(app, isz as i32) {
+                            let surf = gfx.surface_from_bgra(b.w, b.h, &b.bgra)?;
+                            let br = comp.CreateSurfaceBrushWithSurface(&surf)?;
+                            br.SetStretch(CompositionStretch::Uniform)?;
+                            let iv = comp.CreateSpriteVisual()?;
+                            iv.SetBrush(&br)?;
+                            iv.SetSize(Vector2 { X: isz, Y: isz })?;
+                            iv.SetOffset(Vector3 { X: (bw - isz) / 2.0, Y: (bh - isz) / 2.0, Z: 0.0 })?;
+                            v.Children()?.InsertAtTop(&iv)?;
+                        }
+                    }
                     cont.Children()?.InsertAtTop(&v)?;
                     cards.push(v);
                 }
                 for (k, a) in g.iter().take(2).enumerate() {
-                    if let Some(b) = icon_bmps.get(a) {
+                    if let Some(b) = icon_bmps.get(a).filter(|_| shots.contains_key(a)) {
                         let surf = gfx.surface_from_bgra(b.w, b.h, &b.bgra)?;
                         let br = comp.CreateSurfaceBrushWithSurface(&surf)?;
                         br.SetStretch(CompositionStretch::Uniform)?;
