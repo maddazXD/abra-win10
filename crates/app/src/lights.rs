@@ -5,7 +5,7 @@ use nacre_core::lights::{self, Button, Layer};
 use nacre_ui::glass::Tier;
 use nacre_platform::log;
 use nacre_platform::text::{self, Style};
-use nacre_platform::wins::{focus, snapshot, tracker};
+use nacre_platform::wins::{snapshot, tracker};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::host::{attach, Host, Surface};
 use std::cell::RefCell;
@@ -64,12 +64,17 @@ struct Lights {
     tile_armed: bool,
 }
 
+const T_SYNC: usize = 4;
+const MAX_WINDOWS: usize = 12;
+
 thread_local! {
-    static LIGHTS: RefCell<Option<Lights>> = const { RefCell::new(None) };
+    // Satu lapisan tombol untuk tiap jendela.
+    static LIGHTS: RefCell<Vec<Lights>> = const { RefCell::new(Vec::new()) };
+    static HOST: RefCell<Option<(Compositor, Gfx)>> = const { RefCell::new(None) };
 }
 
-fn with<R>(f: impl FnOnce(&mut Lights) -> R) -> Option<R> {
-    LIGHTS.with(|c| c.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(f)))
+fn with<R>(hwnd: HWND, f: impl FnOnce(&mut Lights) -> R) -> Option<R> {
+    LIGHTS.with(|c| c.try_borrow_mut().ok().and_then(|mut v| v.iter_mut().find(|l| l.hwnd == hwnd).map(f)))
 }
 
 fn hook(event: u32, hwnd: isize) {
@@ -83,60 +88,141 @@ fn hook(event: u32, hwnd: isize) {
 
 fn noop() {}
 
+unsafe fn new_window(width: i32) -> windows_core::Result<HWND> {
+    let hi: HINSTANCE = GetModuleHandleW(None)?.into();
+    CreateWindowExW(
+        WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        w!("AbraLights"),
+        w!("abra-lights"),
+        WS_POPUP,
+        0, 0, width, 20,
+        None, None, Some(hi), None,
+    )
+}
+
+fn create(comp: &Compositor, gfx: &Gfx, target: isize) -> windows_core::Result<Lights> {
+    let hwnd = unsafe { new_window(60)? };
+    let surface = attach(comp, hwnd, (60.0, 20.0))?;
+    let sprite = comp.CreateSpriteVisual()?;
+    surface.root.Children()?.InsertAtTop(&sprite)?;
+    Ok(Lights {
+        hwnd,
+        comp: comp.clone(),
+        gfx: gfx.clone(),
+        surface,
+        sprite,
+        target,
+        bar: None,
+        bg_for: 0,
+        bg: [255, 255, 255],
+        down: None,
+        drawn: None,
+        shown: false,
+        skipped: 0,
+        region: (0, 0, 0),
+        menu: None,
+        tile_armed: false,
+    })
+}
+
+unsafe extern "system" fn collect(hwnd: HWND, lp: LPARAM) -> windows_core::BOOL {
+    let list = &mut *(lp.0 as *mut Vec<isize>);
+    let h = hwnd.0 as isize;
+    if list.len() < MAX_WINDOWS && eligible(h) {
+        list.push(h);
+    }
+    true.into()
+}
+
+fn sync_all() {
+    let mut wanted: Vec<isize> = Vec::new();
+    if enabled() {
+        unsafe {
+            let _ = EnumWindows(Some(collect), LPARAM(&mut wanted as *mut _ as isize));
+        }
+    }
+    let Some((dead, missing)) = LIGHTS.with(|c| {
+        let mut v = c.try_borrow_mut().ok()?;
+        let (keep, dead): (Vec<_>, Vec<_>) = v.drain(..).partition(|l| wanted.contains(&l.target));
+        *v = keep;
+        let missing: Vec<isize> = wanted.iter().copied().filter(|h| !v.iter().any(|l| l.target == *h)).collect();
+        Some((dead, missing))
+    }) else {
+        return;
+    };
+    for d in dead {
+        unsafe {
+            let _ = DestroyWindow(d.hwnd);
+        }
+    }
+    if let Some((comp, gfx)) = HOST.with(|h| h.borrow().clone()) {
+        for target in missing {
+            if let Ok(l) = create(&comp, &gfx, target) {
+                LIGHTS.with(|c| {
+                    if let Ok(mut v) = c.try_borrow_mut() {
+                        v.push(l);
+                    }
+                });
+            }
+        }
+    }
+    LIGHTS.with(|c| {
+        if let Ok(mut v) = c.try_borrow_mut() {
+            for l in v.iter_mut().filter(|l| l.down.is_none()) {
+                l.place(true);
+            }
+        }
+    });
+}
+
+fn on_event(control: HWND, ev: u32, h: isize) {
+    let for_target = |f: &dyn Fn(&mut Lights)| {
+        LIGHTS.with(|c| {
+            if let Ok(mut v) = c.try_borrow_mut() {
+                if let Some(l) = v.iter_mut().find(|l| l.target == h) {
+                    f(l);
+                }
+            }
+        })
+    };
+    match ev {
+        tracker::EV_LOCATION => for_target(&|l| l.place(false)),
+        tracker::EV_MOVESIZE_END => for_target(&|l| l.place(true)),
+        tracker::EV_MINIMIZE_START | tracker::EV_DESTROY => for_target(&|l| l.hide()),
+        _ => {}
+    }
+    if ev != tracker::EV_LOCATION {
+        unsafe {
+            SetTimer(Some(control), T_SYNC, 80, None);
+        }
+    }
+}
+
 pub fn init(host: &Host) -> windows_core::Result<()> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
-        let class = w!("AbraLights");
         RegisterClassW(&WNDCLASSW {
             style: CS_DBLCLKS,
             lpfnWndProc: Some(proc),
             hInstance: hi,
-            lpszClassName: class,
+            lpszClassName: w!("AbraLights"),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()
         });
-        let hwnd = CreateWindowExW(
-            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            class,
-            w!("abra-lights"),
-            WS_POPUP,
-            0, 0, 60, 20,
-            None, None, Some(hi), None,
-        )?;
-        let surface = attach(&host.compositor, hwnd, (60.0, 20.0))?;
-        let sprite = host.compositor.CreateSpriteVisual()?;
-        surface.root.Children()?.InsertAtTop(&sprite)?;
+        // Jendela pengendali: tidak pernah ditampilkan.
+        let control = new_window(1)?;
         let gfx = Gfx::shared(&host.compositor)?;
-        LIGHTS_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
-        LIGHTS.with(|c| {
-            *c.borrow_mut() = Some(Lights {
-                hwnd,
-                comp: host.compositor.clone(),
-                gfx,
-                surface,
-                sprite,
-                target: 0,
-                bar: None,
-                bg_for: 0,
-                bg: [255, 255, 255],
-                down: None,
-                drawn: None,
-                shown: false,
-                skipped: 0,
-                region: (0, 0, 0),
-                menu: None,
-                tile_armed: false,
-            })
-        });
-        prefs::listen(hwnd);
+        HOST.with(|h| *h.borrow_mut() = Some((host.compositor.clone(), gfx)));
+        LIGHTS_HWND.store(control.0 as isize, Ordering::Relaxed);
+        prefs::listen(control);
         tracker::install(noop);
         tracker::install_fx(hook);
-        with(|l| l.retarget(focus::foreground()));
+        SetTimer(Some(control), T_WATCH, 500, None);
+        sync_all();
         log::line("lights", "siap");
     }
     Ok(())
 }
-
 fn enabled() -> bool {
     prefs::get().traffic_lights
 }
@@ -154,7 +240,9 @@ fn eligible(h: isize) -> bool {
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hw, Some(&mut pid));
-        pid != std::process::id()
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(hw, windows::Win32::Graphics::Dwm::DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        cloaked == 0 && pid != std::process::id()
     }
 }
 
@@ -257,26 +345,6 @@ impl Lights {
         self.down = None;
     }
 
-    fn retarget(&mut self, h: isize) {
-        if h == self.hwnd.0 as isize {
-            return;
-        }
-        if !enabled() || !eligible(h) {
-            self.target = 0;
-            self.hide();
-            return;
-        }
-        if h != self.target {
-            self.hide();
-            self.down = None;
-            self.bg_for = 0;
-        }
-        self.target = h;
-        self.place(true);
-        unsafe {
-            SetTimer(Some(self.hwnd), T_WATCH, 300, None);
-        }
-    }
 
     fn place(&mut self, resample: bool) {
         let h = self.target;
@@ -304,10 +372,19 @@ impl Lights {
         }
         let cy = g.caption_h / 2;
         if resample || self.bg_for != h {
-            if let Some(c) = sample(g.buttons_left - (6.0 * g.scale) as i32, g.y + cy) {
-                self.bg = c;
-                self.bg_for = h;
+            // Ambil warna hanya kalau titiknya benar-benar milik jendela ini (tidak tertutup).
+            let (sx, sy) = (g.buttons_left - (6.0 * g.scale) as i32, g.y + cy);
+            let owner = unsafe { GetAncestor(WindowFromPoint(POINT { x: sx, y: sy }), GA_ROOT) };
+            if owner.0 as isize == h {
+                if let Some(c) = sample(sx, sy) {
+                    self.bg = c;
+                    self.bg_for = h;
+                }
             }
+        }
+        if self.bg_for != h {
+            self.hide();
+            return;
         }
         let bx = if right_only { (w - bw as i32) / 2 } else { ((lights::LEFT - lights::PAD) * g.scale).round() as i32 };
         let buttons = (bx, cy - bh as i32 / 2);
@@ -334,9 +411,17 @@ impl Lights {
         unsafe {
             let hw = HWND(h as *mut _);
             let prev = GetWindow(hw, GW_HWNDPREV).unwrap_or_default();
-            let above_target = !prev.0.is_null() && prev != self.hwnd && (GetWindowLongPtrW(prev, GWL_EXSTYLE) as u32) & WS_EX_TOPMOST.0 == 0;
-            let after = if above_target { prev } else { HWND_TOP };
-            let _ = SetWindowPos(self.hwnd, Some(after), left, g.y, w, g.caption_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            // Letakkan tepat di atas jendela sasaran, jangan naikkan ke depan jendela lain.
+            let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            let after = if prev == self.hwnd {
+                flags |= SWP_NOZORDER;
+                HWND_TOP
+            } else if !prev.0.is_null() && (GetWindowLongPtrW(prev, GWL_EXSTYLE) as u32) & WS_EX_TOPMOST.0 == 0 {
+                prev
+            } else {
+                HWND_TOP
+            };
+            let _ = SetWindowPos(self.hwnd, Some(after), left, g.y, w, g.caption_h, flags);
         }
         self.shown = true;
     }
@@ -519,78 +604,53 @@ impl Lights {
             SetTimer(Some(self.hwnd), T_SETTLE, 250, None);
         }
     }
-
-    fn on_event(&mut self, ev: u32, h: isize) {
-        match ev {
-            tracker::EV_FOREGROUND => self.retarget(h),
-            tracker::EV_SHOW | tracker::EV_UNCLOAKED if h != self.target && h == focus::foreground() => self.retarget(h),
-            tracker::EV_LOCATION if h == self.target => self.place(false),
-            tracker::EV_MOVESIZE_END if h == self.target => self.place(true),
-            tracker::EV_MINIMIZE_START | tracker::EV_DESTROY if h == self.target => {
-                self.target = 0;
-                self.hide();
-            }
-            tracker::EV_MINIMIZE_END => self.retarget(focus::foreground()),
-            _ => {}
-        }
-    }
-
-    fn watch(&mut self) {
-        if self.target == 0 {
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), T_WATCH);
-            }
-            return;
-        }
-        if self.down.is_none() {
-            self.place(true);
-        }
-    }
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LIGHTS => {
-            with(|l| l.on_event(wp.0 as u32, lp.0));
+            on_event(hwnd, wp.0 as u32, lp.0);
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            with(|l| l.on_move(lp));
+            with(hwnd, |l| l.on_move(lp));
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            with(|l| l.on_leave());
+            with(hwnd, |l| l.on_leave());
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            with(|l| l.on_down(lp));
+            with(hwnd, |l| l.on_down(lp));
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            with(|l| l.on_up(lp));
+            with(hwnd, |l| l.on_up(lp));
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {
-            with(|l| l.on_double(lp));
+            with(hwnd, |l| l.on_double(lp));
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            with(|l| l.on_right(lp));
+            with(hwnd, |l| l.on_right(lp));
             LRESULT(0)
         }
         WM_TIMER => {
             match wp.0 {
-                T_WATCH => {
-                    with(|l| l.watch());
+                T_WATCH => sync_all(),
+                T_SYNC => {
+                    let _ = KillTimer(Some(hwnd), T_SYNC);
+                    sync_all();
                 }
                 T_SETTLE => {
                     let _ = KillTimer(Some(hwnd), T_SETTLE);
-                    with(|l| l.retarget(focus::foreground()));
+                    sync_all();
                 }
                 T_TILE => {
                     let _ = KillTimer(Some(hwnd), T_TILE);
-                    with(|l| {
+                    with(hwnd, |l| {
                         l.tile_armed = false;
                         l.show_tiles();
                     });
@@ -601,7 +661,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         m if m == MENU_PICK => {
             let id = wp.0;
-            with(|l| {
+            with(hwnd, |l| {
                 l.hide_menu();
                 if l.target != 0 && crate::tiling::pick(l.target, id) {
                     l.place(true);
@@ -610,14 +670,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         m if m == MENU_CLOSE => {
-            with(|l| l.hide_menu());
+            with(hwnd, |l| l.hide_menu());
             LRESULT(0)
         }
         prefs::WM_PREFS => {
-            with(|l| {
-                l.drawn = None;
-                l.retarget(focus::foreground());
+            LIGHTS.with(|c| {
+                if let Ok(mut v) = c.try_borrow_mut() {
+                    v.iter_mut().for_each(|l| l.drawn = None);
+                }
             });
+            sync_all();
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
