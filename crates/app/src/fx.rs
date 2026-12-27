@@ -485,7 +485,7 @@ impl Fx {
         }
         let w = GRect { x: win.0 as f32, y: win.1 as f32, w: win.2.max(1) as f32, h: win.3.max(1) as f32 };
         let ic = GRect { x: icon.0 as f32, y: icon.1 as f32, w: icon.2.max(1) as f32, h: icon.3.max(1) as f32 };
-        let n = ((w.h / 5.0) as usize).clamp(48, 120);
+        let n = ((w.h / 2.5) as usize).clamp(64, 260);
         let sh = w.h / n as f32;
         let ms = if reverse { Kind::Restore.ms() } else { Kind::Minimize.ms() };
         let samples = ((ms / 12) as usize).clamp(24, 48);
