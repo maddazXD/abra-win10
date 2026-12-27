@@ -212,6 +212,14 @@ fn geometry(h: isize) -> Option<Geometry> {
         } else {
             fx + fw - (138.0 * scale) as i32
         };
+        // Jendela yang menjorok ke bawah menu bar: jangan gambar tombol di atasnya.
+        {
+            use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() && fy < mi.rcWork.top {
+                return None;
+            }
+        }
         let mut buttons_left = buttons_left.min(fx + fw);
         let native = fx + fw - buttons_left;
         if compact && (native < (90.0 * scale) as i32 || native > (200.0 * scale) as i32) {
