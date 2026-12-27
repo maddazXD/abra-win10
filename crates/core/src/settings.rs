@@ -344,6 +344,7 @@ pub struct Settings {
     pub notch_hover_open: bool,
     pub win_shadow: bool,
     pub traffic_lights: bool,
+    pub lights_left: bool,
     pub game_mode: bool,
     pub desktop_menu: bool,
     pub quick_look: bool,
@@ -454,6 +455,7 @@ impl Default for Settings {
             notch_hover_open: true,
             win_shadow: true,
             traffic_lights: true,
+            lights_left: true,
             game_mode: true,
             desktop_menu: true,
             quick_look: true,
@@ -717,6 +719,11 @@ impl Settings {
                         s.win_shadow = b;
                     }
                 }
+                "lights_left" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.lights_left = b;
+                    }
+                }
                 "traffic_lights" => {
                     if let Some(b) = parse_bool(v) {
                         s.traffic_lights = b;
@@ -834,7 +841,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\ntraffic_lights={}\ngame_mode={}\ndesktop_menu={}\nquick_look={}\nmac_pointer={}\nui_sounds={}\nvolume_sound={}\nstart_sound={}\naccess_told={}\nspot_list={}\nfinder={}\nfinder_look={}\nvisor_notices={}\ntahoe=true\n",
+            "# ABRA settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nover_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nrail={}\nnotch_scale={}\nisland_gap={}\nupdate_check={}\nnotch_glow={}\npill_devices={}\npill_notices={}\npill_reminders={}\ntodo_hotkey={}\ndeck_screen={}\nrail_screen={}\nnotch_screen={}\nwidget_screen={}\npreset={}\nvisualizer={}\nfont={}\nreduce_motion={}\nfocus_cat={}\nfocus_mins={}\nbreak_mins={}\nfocus_name={}\nmeeting_companion={}\ncapsule={}\ncapsule_layout={}\ncapsule_decor={}\naccent_rgb={}\ndock_reveal={}\nrail_reveal={}\nnotch_reveal={}\ntraffic_lights={}\nlights_left={}\ngame_mode={}\ndesktop_menu={}\nquick_look={}\nmac_pointer={}\nui_sounds={}\nvolume_sound={}\nstart_sound={}\naccess_told={}\nspot_list={}\nfinder={}\nfinder_look={}\nvisor_notices={}\ntahoe=true\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -931,6 +938,7 @@ impl Settings {
             self.rail_reveal.key(),
             self.notch_reveal.key(),
             self.traffic_lights,
+            self.lights_left,
             self.game_mode,
             self.desktop_menu,
             self.quick_look,
